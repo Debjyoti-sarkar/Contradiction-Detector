@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: verity-deposition-review
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: APP_VERSION
+        value: 0.1.0
+      - key: REVIEW_STORE_TTL_SECONDS
+        value: 3600
+      - key: REVIEW_STORE_MAX_ITEMS
+        value: 100
