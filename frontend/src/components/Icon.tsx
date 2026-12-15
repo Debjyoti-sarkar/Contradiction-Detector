@@ -1,4 +1,5 @@
 import {
+  ArrowDownWideNarrow,
   Activity,
   ArrowUpRight,
   Check,
@@ -6,6 +7,7 @@ import {
   CircleCheck,
   ChevronRight,
   Clock3,
+  Copy,
   Download,
   FileText,
   Gavel,
@@ -26,12 +28,14 @@ import type { ComponentProps } from 'react'
 export type IconName =
   | 'activity'
   | 'arrow'
+  | 'sort'
   | 'check'
   | 'chevron'
   | 'circle-alert'
   | 'circle-check'
   | 'clock'
   | 'close'
+  | 'copy'
   | 'download'
   | 'file'
   | 'filter'
@@ -48,12 +52,14 @@ export type IconName =
 const icons: Record<IconName, LucideIcon> = {
   activity: Activity,
   arrow: ArrowUpRight,
+  sort: ArrowDownWideNarrow,
   check: Check,
   'circle-alert': CircleAlert,
   'circle-check': CircleCheck,
   chevron: ChevronRight,
   clock: Clock3,
   close: X,
+  copy: Copy,
   download: Download,
   file: FileText,
   filter: ListFilter,

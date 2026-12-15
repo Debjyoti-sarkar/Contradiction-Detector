@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
+import { AnalysisSkeleton } from './components/AnalysisSkeleton'
+import { FindingDetail } from './components/FindingDetail'
 import { Icon } from './components/Icon'
+import { SamplePresets, type SamplePreset } from './components/SamplePresets'
 import { ApiError, api, downloadExport } from './services/api'
 import type {
   AnalysisRequest,
@@ -29,7 +32,6 @@ const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
   rejected: 'Rejected',
   flagged: 'Flagged for investigation',
 }
-
 function getErrorMessage(error: unknown): string {
   return error instanceof ApiError
     ? error.message
@@ -192,146 +194,6 @@ function HighlightedTranscript({
   )
 }
 
-function FindingDetail({
-  finding,
-  onReview,
-  onShowEvidence,
-}: {
-  finding: Finding
-  onReview: (status: ReviewStatus, note: string) => Promise<void>
-  onShowEvidence: () => void
-}) {
-  const [note, setNote] = useState(finding.reviewer_note)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  async function saveReview(status: ReviewStatus) {
-    setBusy(true)
-    setError('')
-    try {
-      await onReview(status, note)
-    } catch (reason) {
-      setError(getErrorMessage(reason))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function saveNotes() {
-    await saveReview(finding.review_status)
-  }
-
-  return (
-    <article className="finding-detail">
-      <div className="detail-eyebrow">
-        <span>FINDING {finding.finding_id.slice(0, 8).toUpperCase()}</span>
-        <ReviewStatusBadge status={finding.review_status} />
-      </div>
-      <h3>{finding.summary}</h3>
-      <div className="badge-row">
-        <FindingTypeBadge category={finding.category} />
-        <PriorityBadge priority={finding.priority} />
-      </div>
-
-      <div className="evidence-heading">
-        <h4>Supporting testimony</h4>
-        <button type="button" className="text-button" onClick={onShowEvidence}>
-          Compare in transcripts <Icon name="arrow" />
-        </button>
-      </div>
-      <div className="evidence-quote-grid">
-        {[finding.quote_a, finding.quote_b].map((quote, index) => (
-          <blockquote className="evidence-quote" key={`${quote.transcript_id}-${index}`}>
-            <div className="quote-label">
-              <span className={`quote-letter quote-letter--${index === 0 ? 'a' : 'b'}`}>
-                {index === 0 ? 'A' : 'B'}
-              </span>
-              <div>
-                <strong>{quote.transcript_label}</strong>
-                <span>Lines {quote.start_line}–{quote.end_line} · generated reference</span>
-              </div>
-            </div>
-            <p>“{quote.exact_quote}”</p>
-          </blockquote>
-        ))}
-      </div>
-
-      <section className="explanation-block">
-        <h4>Why this was identified</h4>
-        <p>{finding.explanation}</p>
-        <p className="classification-rationale">{finding.classification_rationale}</p>
-      </section>
-
-      <section className="confidence-block">
-        <div className="confidence-title">
-          <div>
-            <span>REVIEW-PRIORITY SCORE</span>
-            <strong>{finding.confidence.score}<small>/100</small></strong>
-          </div>
-          <PriorityBadge priority={finding.confidence.priority} />
-        </div>
-        <p>{finding.confidence.explanation}</p>
-        <div className="score-breakdown" aria-label="Confidence scoring breakdown">
-          {Object.entries(finding.confidence.components).map(([name, value]) => (
-            <div key={name}>
-              <span>{name.replaceAll('_', ' ')}</span>
-              <strong>{value.toFixed(2)}</strong>
-            </div>
-          ))}
-        </div>
-        <details className="score-rules">
-          <summary>Scoring method and contributing rules</summary>
-          <p>{finding.confidence.formula}</p>
-          <ul>
-            {finding.confidence.rules_applied.map((rule) => <li key={rule}>{rule}</li>)}
-          </ul>
-        </details>
-      </section>
-
-      {finding.limitations.length > 0 ? (
-        <section className="limitations-block">
-          <strong>Limitations to consider</strong>
-          <ul>{finding.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
-        </section>
-      ) : null}
-
-      <section className="review-block">
-        <label className="field-label" htmlFor={`review-note-${finding.finding_id}`}>
-          Reviewer notes
-        </label>
-        <textarea
-          id={`review-note-${finding.finding_id}`}
-          value={note}
-          maxLength={4000}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="Record the basis for your review decision."
-        />
-        {error ? <p className="field-error" role="alert">{error}</p> : null}
-        <div className="review-actions">
-          <button type="button" className="button button--secondary" onClick={saveNotes} disabled={busy}>
-            Save notes
-          </button>
-          <button type="button" className="button button--quiet" onClick={() => saveReview('flagged')} disabled={busy}>
-            Flag for investigation
-          </button>
-          <button type="button" className="button button--quiet-danger" onClick={() => saveReview('rejected')} disabled={busy}>
-            Reject
-          </button>
-          <button type="button" className="button button--primary" onClick={() => saveReview('confirmed')} disabled={busy}>
-            <Icon name="check" /> {busy ? 'Saving…' : 'Confirm finding'}
-          </button>
-        </div>
-        {finding.review_status !== 'pending' ? (
-          <button type="button" className="reopen-review" onClick={() => saveReview('pending')} disabled={busy}>
-            Return to pending review
-          </button>
-        ) : null}
-      </section>
-      <p className="detail-disclaimer">Review status does not modify the original machine-generated finding.</p>
-    </article>
-  )
-}
-
 function App() {
   const [witnessName, setWitnessName] = useState('')
   const [transcriptA, setTranscriptA] = useState<TranscriptInput>({ label: 'Transcript A', content: '' })
@@ -345,6 +207,7 @@ function App() {
   const [activeFindingId, setActiveFindingId] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<FindingFilter>('all')
+  const [sortDescending, setSortDescending] = useState(true)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analysisError, setAnalysisError] = useState('')
   const [notice, setNotice] = useState('')
@@ -373,7 +236,7 @@ function App() {
   const allFindings = analysis?.findings ?? EMPTY_FINDINGS
   const visibleFindings = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
-    return allFindings.filter((finding) => {
+    const filtered = allFindings.filter((finding) => {
       const matchesSearch =
         !query ||
         [
@@ -394,7 +257,12 @@ function App() {
         finding.review_status === filter
       return matchesSearch && matchesFilter
     })
-  }, [allFindings, filter, search])
+    return filtered.sort((left, right) =>
+      sortDescending
+        ? right.confidence.score - left.confidence.score
+        : left.confidence.score - right.confidence.score,
+    )
+  }, [allFindings, filter, search, sortDescending])
 
   const activeFinding =
     visibleFindings.find((finding) => finding.finding_id === activeFindingId) ??
@@ -512,10 +380,23 @@ function App() {
     setActiveFindingId('')
     setSearch('')
     setFilter('all')
+    setSortDescending(true)
     setAnalysisError('')
     setNotice('')
     setExportError('')
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function applyPreset(preset: SamplePreset) {
+    setWitnessName(preset.witnessName)
+    setTranscriptA(preset.transcriptA)
+    setTranscriptB(preset.transcriptB)
+    setFileNames({ a: '', b: '' })
+    setInputErrors({ witness: '', a: '', b: '' })
+    setSearch('')
+    setFilter('all')
+    invalidateAnalysis()
+    document.getElementById('transcript-a-content')?.focus()
   }
 
   async function updateReview(
@@ -609,19 +490,42 @@ function App() {
 
       <main className="main-content" id="top">
         <header className="topbar">
-          <div className="breadcrumb">
-            <span>Verity</span><Icon name="chevron" /><strong>Deposition review</strong>
+          <div className="topbar-case">
+            <div className="breadcrumb">
+              <span>Verity</span><Icon name="chevron" /><strong>Deposition review</strong>
+            </div>
+            <div className="case-context inline-flex items-center gap-2" aria-label="Active case">
+              <span className="case-context-icon"><Icon name="users" /></span>
+              <div>
+                <span>ACTIVE WITNESS</span>
+                <strong>{witnessName.trim() || 'New matter'}</strong>
+              </div>
+              {analysis ? (
+                <span className="case-comparison">
+                  {analysis.transcript_a_label} <span aria-hidden="true">↔</span> {analysis.transcript_b_label}
+                </span>
+              ) : null}
+            </div>
           </div>
           <div className="topbar-right">
             <span className={`service-indicator service-indicator--${serviceState}`}>
               <span />
               {serviceState === 'ready' ? 'Analysis service ready' : serviceState === 'connecting' ? 'Connecting…' : 'Service unavailable'}
             </span>
+            {analysis ? (
+              <button
+                className="button button--primary topbar-export"
+                onClick={() => exportResult('pdf')}
+                type="button"
+              >
+                <Icon name="download" /> Export PDF
+              </button>
+            ) : null}
             <a className="topbar-link" href="#privacy">Privacy &amp; use</a>
           </div>
         </header>
 
-        <div className="page-content">
+        <div className="page-content mx-auto w-full max-w-[1560px]">
           <section className="page-heading" id="compare">
             <div>
               <div className="eyebrow"><span /> DEPOSITION INTELLIGENCE</div>
@@ -707,6 +611,9 @@ function App() {
                 onUpload={(file) => uploadTranscript('b', file)}
               />
             </div>
+            {!analysis && !transcriptA.content.trim() && !transcriptB.content.trim() ? (
+              <SamplePresets disabled={isAnalyzing} onSelect={applyPreset} />
+            ) : null}
             <div className="analysis-actions">
               <div className="analysis-safety-note">
                 <Icon name="shield" />
@@ -717,8 +624,9 @@ function App() {
                 className="button button--primary analyze-button"
                 onClick={runAnalysis}
                 disabled={isAnalyzing || (config !== null && !config.analysis_available)}
+                aria-busy={isAnalyzing}
               >
-                {isAnalyzing ? <span className="spinner" /> : <Icon name="spark" />}
+                {isAnalyzing ? <Icon name="activity" className="button-activity-icon" /> : <Icon name="spark" />}
                 {isAnalyzing ? 'Analyzing testimony…' : 'Analyze transcripts'}
                 {!isAnalyzing ? <Icon name="arrow" /> : null}
               </button>
@@ -733,15 +641,7 @@ function App() {
           ) : null}
           {notice ? <div className="status-banner status-banner--success" role="status"><Icon name="circle-check" /><span>{notice}</span></div> : null}
 
-          {isAnalyzing ? (
-            <section className="analysis-progress" role="status" aria-live="polite">
-              <span className="spinner spinner--large" />
-              <div>
-                <strong>Reviewing the supplied testimony</strong>
-                <span>Validating quotations, comparing structured claims, and calculating independent review-priority scores.</span>
-              </div>
-            </section>
-          ) : null}
+          {isAnalyzing ? <AnalysisSkeleton /> : null}
 
           {analysis ? (
             <section className="results-section" id="findings" aria-labelledby="results-heading">
@@ -777,26 +677,84 @@ function App() {
                   <span className="sr-only">Search findings</span>
                   <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search quotations, findings, or explanations" />
                 </label>
-                <label className="filter-field">
-                  <Icon name="filter" />
-                  <span className="sr-only">Filter findings</span>
-                  <select
-                    value={filter}
-                    onChange={(event) => setFilter(isFindingFilter(event.target.value) ? event.target.value : 'all')}
+                <div className="filter-pills flex items-center gap-2" role="group" aria-label="Filter findings by classification">
+                  <button
+                    aria-pressed={filter === 'all'}
+                    className={`filter-pill ${filter === 'all' ? 'filter-pill--active' : ''}`}
+                    onClick={() => setFilter('all')}
+                    type="button"
                   >
-                    <option value="all">All findings</option>
-                    <option value="direct">Direct contradictions</option>
-                    <option value="inferential">Inferential tensions</option>
-                    <option value="high">High review priority</option>
-                    <option value="medium">Medium review priority</option>
-                    <option value="low">Low review priority</option>
-                    <option value="pending">Pending review</option>
-                    <option value="confirmed">Confirmed</option>
-                    <option value="rejected">Rejected</option>
-                    <option value="flagged">Flagged</option>
-                  </select>
-                </label>
+                    All <span>{analysis.findings.length}</span>
+                  </button>
+                  <button
+                    aria-pressed={filter === 'direct'}
+                    className={`filter-pill ${filter === 'direct' ? 'filter-pill--active' : ''}`}
+                    onClick={() => setFilter('direct')}
+                    type="button"
+                  >
+                    Direct contradictions <span>{analysis.counts.direct}</span>
+                  </button>
+                  <button
+                    aria-pressed={filter === 'inferential'}
+                    className={`filter-pill ${filter === 'inferential' ? 'filter-pill--active' : ''}`}
+                    onClick={() => setFilter('inferential')}
+                    type="button"
+                  >
+                    Inferential tensions <span>{analysis.counts.inferential}</span>
+                  </button>
+                  <button
+                    aria-label="Timeline shifts are not classified by this API"
+                    className="filter-pill filter-pill--unavailable"
+                    disabled
+                    title="Timeline-shift classifications are not returned by the current API."
+                    type="button"
+                  >
+                    Timeline shifts <span>—</span>
+                  </button>
+                  <button
+                    aria-label="Omissions are not classified by this API"
+                    className="filter-pill filter-pill--unavailable"
+                    disabled
+                    title="Omission classifications are not returned by the current API."
+                    type="button"
+                  >
+                    Omissions <span>—</span>
+                  </button>
+                </div>
+                <div className="filter-controls">
+                  <label className="filter-field">
+                    <Icon name="filter" />
+                    <span className="sr-only">Filter by priority or review status</span>
+                    <select
+                      value={filter}
+                      onChange={(event) => setFilter(isFindingFilter(event.target.value) ? event.target.value : 'all')}
+                    >
+                      <option value="all">All findings</option>
+                      <option value="direct">Direct contradictions</option>
+                      <option value="inferential">Inferential tensions</option>
+                      <option value="high">High review priority</option>
+                      <option value="medium">Medium review priority</option>
+                      <option value="low">Low review priority</option>
+                      <option value="pending">Pending review</option>
+                      <option value="confirmed">Confirmed</option>
+                      <option value="rejected">Rejected</option>
+                      <option value="flagged">Flagged</option>
+                    </select>
+                  </label>
+                  <button
+                    aria-label={`Sort by backend review-priority score, ${sortDescending ? 'highest first' : 'lowest first'}`}
+                    className="sort-toggle"
+                    onClick={() => setSortDescending((descending) => !descending)}
+                    type="button"
+                  >
+                    <Icon name="sort" />
+                    Score: {sortDescending ? 'high to low' : 'low to high'}
+                  </button>
+                </div>
               </div>
+              <p className="filter-capability-note">
+                Timeline shifts and omissions are not returned as finding types by the current analysis API.
+              </p>
 
               <div className="findings-layout">
                 <div className="finding-list" aria-label="Contradiction findings">
