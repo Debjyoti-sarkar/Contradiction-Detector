@@ -13,3 +13,4 @@ frontend/dist/
 frontend/.vite/
 .DS_Store
 deposition-contradiction-detector/
+.tools/

@@ -12,7 +12,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.config import settings
 from app.routes.api import router
-from app.services.anthropic_extractor import AnthropicExtractor
+from app.services.gemini_extractor import GeminiExtractor
 from app.services.review_store import ReviewStore
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -83,6 +83,76 @@ class _RequestTooLarge(Exception):
     pass
 
 
+_APP_CSP = (
+    b"default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
+    b"form-action 'self'; object-src 'none'; img-src 'self' data: blob:; "
+    b"style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+)
+_DOCS_CSP = (
+    b"default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; "
+    b"script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    b"style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    b"img-src 'self' data: https://fastapi.tiangolo.com"
+)
+
+
+def _csp_for(path: str) -> bytes:
+    """Interactive API docs load Swagger/ReDoc assets from a CDN."""
+    if path in ("/docs", "/redoc") or path.startswith("/docs/"):
+        return _DOCS_CSP
+    return _APP_CSP
+
+
+class SecurityHeadersMiddleware:
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: dict) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.extend(
+                    [
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"x-frame-options", b"DENY"),
+                        (b"referrer-policy", b"no-referrer"),
+                        (
+                            b"permissions-policy",
+                            b"camera=(), microphone=(), geolocation=()",
+                        ),
+                        (b"content-security-policy", _csp_for(scope.get("path", ""))),
+                        (b"cross-origin-opener-policy", b"same-origin"),
+                    ]
+                )
+                if scope.get("scheme") == "https":
+                    headers.append(
+                        (
+                            b"strict-transport-security",
+                            b"max-age=31536000; includeSubDomains",
+                        )
+                    )
+                path = scope.get("path", "")
+                if path.startswith("/api/"):
+                    existing = {
+                        key.lower()
+                        for key, _ in headers
+                    }
+                    if b"cache-control" not in existing:
+                        headers.append((b"cache-control", b"no-store"))
+                elif path.startswith("/assets/"):
+                    headers.append(
+                        (b"cache-control", b"public, max-age=31536000, immutable")
+                    )
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 app = FastAPI(
     title="Verity — Deposition Intelligence & Contradiction Review",
     version=settings.version,
@@ -102,8 +172,9 @@ app.add_middleware(
     RequestBodyLimitMiddleware,
     max_bytes=settings.max_request_bytes,
 )
+app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(router)
-app.state.extractor = AnthropicExtractor()
+app.state.extractor = GeminiExtractor()
 app.state.review_store = ReviewStore(
     ttl_seconds=settings.review_store_ttl_seconds,
     max_items=settings.review_store_max_items,

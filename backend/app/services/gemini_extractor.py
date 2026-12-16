@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Protocol
 
-import anthropic
+import httpx
+from google import genai
+from google.genai import errors, types
 from pydantic import ValidationError
 
 from app.config import Settings, settings
@@ -26,9 +29,15 @@ transcripts (examples: `presence_at`, `continuous_presence`, `departure_from`,
 `ownership`, `awareness`, `meeting`, `attendance`, `payment`, `possession`,
 `arrival_time`, `bedtime`, `duration`). Use a broad shared object when statements
 describe the same class of thing (for example `vehicle`), and preserve specific
-details in `source_context`. Use ISO dates and timezone-aware ISO datetimes only
-when the transcript provides enough information. Mark habitual statements with
-scope `general habit`; mark hypotheticals with modality `HYPOTHETICAL`.
+details in `source_context`. Use `continuous_presence` for uninterrupted presence
+through a stated interval and `departure_from` when the witness says they left a
+location. Event labels describe the broader occasion, not an individual action;
+use the occasion/date context (for example, `November 3 evening`) rather than
+separate labels for pizza and grocery activity. Use dates or times from a question
+only when the witness adopts that context. Never infer a missing year from the
+deposition date. Use ISO dates and timezone-aware ISO datetimes only when the
+transcript provides enough information. Mark habitual statements with scope
+`general habit`; mark hypotheticals with modality `HYPOTHETICAL`.
 Speaker role must be WITNESS, ATTORNEY, OTHER, or UNKNOWN.
 """
 
@@ -68,16 +77,20 @@ Do not include confidence scores or proposed contradiction categories.
 """
 
 
-class MessageClient(Protocol):
+class ModelsClient(Protocol):
+    def generate_content(self, **kwargs): ...
+
+
+class GeminiClient(Protocol):
     @property
-    def messages(self): ...
+    def models(self) -> ModelsClient: ...
 
 
-class AnthropicExtractor:
+class GeminiExtractor:
     def __init__(
         self,
         config: Settings = settings,
-        client: MessageClient | None = None,
+        client: GeminiClient | None = None,
     ) -> None:
         self._config = config
         self._client = client
@@ -97,30 +110,33 @@ class AnthropicExtractor:
                 ensure_ascii=False,
             ),
         )
-        try:
-            response = client.messages.create(
-                model=self._config.anthropic_model,
-                max_tokens=8192,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": user_message}],
-            )
-        except (
-            anthropic.APIConnectionError,
-            anthropic.APITimeoutError,
-            anthropic.AuthenticationError,
-            anthropic.RateLimitError,
-            anthropic.APIError,
-            TimeoutError,
-        ) as exc:
-            raise ExtractionUnavailableError(
-                "The transcript analysis service is unavailable. Try again later."
-            ) from exc
-
-        payload = "".join(
-            block.text
-            for block in response.content
-            if getattr(block, "type", None) == "text"
+        generation_config = types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            response_mime_type="application/json",
+            max_output_tokens=8192,
+            temperature=0,
         )
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=self._config.gemini_model,
+                    contents=user_message,
+                    config=generation_config,
+                )
+                break
+            except errors.APIError as exc:
+                if exc.code in {500, 502, 503} and attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                raise ExtractionUnavailableError(
+                    self._api_error_detail(exc.code, self._config.gemini_model)
+                ) from exc
+            except (httpx.HTTPError, TimeoutError) as exc:
+                raise ExtractionUnavailableError(
+                    "The transcript analysis service is unavailable. Try again later."
+                ) from exc
+
+        payload = response.text or ""
         try:
             parsed = ExtractionResponse.model_validate_json(payload)
         except (ValidationError, ValueError) as exc:
@@ -133,16 +149,40 @@ class AnthropicExtractor:
             for claim in parsed.claims
         ]
 
-    def _get_client(self) -> MessageClient:
+    def _api_error_detail(self, status_code: int, model: str) -> str:
+        if status_code in (400, 401, 403):
+            return (
+                "Google rejected the Gemini API key or request. Check that the key "
+                "is enabled for the Gemini Developer API and that GEMINI_MODEL is valid."
+            )
+        if status_code == 404:
+            return (
+                f"The configured Gemini model '{model}' is unavailable. Set "
+                "GEMINI_MODEL to an active model, such as gemini-3.5-flash-lite."
+            )
+        if status_code == 429:
+            return (
+                "Gemini API quota or rate limit was reached. Check the project's "
+                "quota and try again later."
+            )
+        if status_code in (500, 502, 503):
+            return "Gemini is temporarily unavailable. Please try again shortly."
+        return (
+            f"The Gemini API returned HTTP {status_code}. Check Google AI Studio "
+            "service status and try again."
+        )
+
+    def _get_client(self) -> GeminiClient:
         if self._client is not None:
             return self._client
-        if not self._config.anthropic_api_key:
+        if not self._config.gemini_api_key:
             raise ExtractionUnavailableError(
-                "Analysis is not configured. Add ANTHROPIC_API_KEY to backend/.env."
+                "Analysis is not configured. Add GEMINI_API_KEY to backend/.env."
             )
-        self._client = anthropic.Anthropic(
-            api_key=self._config.anthropic_api_key,
-            timeout=self._config.anthropic_timeout_seconds,
-            max_retries=0,
+        self._client = genai.Client(
+            api_key=self._config.gemini_api_key,
+            http_options=types.HttpOptions(
+                timeout=round(self._config.gemini_timeout_seconds * 1000)
+            ),
         )
         return self._client

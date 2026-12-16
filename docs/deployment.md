@@ -2,12 +2,12 @@
 
 ## Single-container deployment
 
-The multi-stage `Dockerfile` builds the Vite client and copies its static output into the FastAPI image. Provide `ANTHROPIC_API_KEY` through the platform's secret manager; never bake it into an image or pass it as a build argument.
+The multi-stage `Dockerfile` builds the Vite client and copies its static output into the FastAPI image. Provide `GEMINI_API_KEY` through the platform's secret manager; never bake it into an image or pass it as a build argument.
 
 ```sh
 docker build -t verity-deposition-review .
 docker run --rm -p 8000:8000 \
-  -e ANTHROPIC_API_KEY \
+  -e GEMINI_API_KEY \
   verity-deposition-review
 ```
 
@@ -25,9 +25,9 @@ See `backend/.env.example`:
 
 | Variable | Purpose |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | Backend-only provider credential; required for live analysis |
-| `ANTHROPIC_MODEL` | Extraction model ID |
-| `ANTHROPIC_TIMEOUT_SECONDS` | Provider request timeout |
+| `GEMINI_API_KEY` | Backend-only Gemini Developer API credential; required for live analysis (also accepts `GOOGLE_API_KEY`) |
+| `GEMINI_MODEL` | Extraction model ID |
+| `GEMINI_TIMEOUT_SECONDS` | Provider request timeout |
 | `MAX_TRANSCRIPT_CHARS` | Per-transcript character limit |
 | `HIGH_PRIORITY_THRESHOLD` | High-priority boundary, 0 to 1 |
 | `MEDIUM_PRIORITY_THRESHOLD` | Medium-priority boundary, below high threshold |

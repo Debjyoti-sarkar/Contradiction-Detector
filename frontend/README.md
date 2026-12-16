@@ -30,4 +30,4 @@ The existing backend does not yet expose routes. The frontend API client in `src
 
 `CaseDetail` extends `CaseSummary` with `sessions` and `findings`. Each session has `id`, `label`, `date`, `transcript_id`, and `transcript_text` (plus optional `location` and `pages`). Each finding has `id`, `type` (`direct` or `inferential`), `severity` (`high`, `medium`, or `low`), `confidence_score` (0–100 as calculated by the backend), `confidence_explanation`, `summary`, `review_status`, and `quote_a`/`quote_b`. Each quote includes `session_id`, exact `text`, and optional `page`, `line_start`, and `line_end`.
 
-The analysis service is the source of confidence scores and explanations; the browser only displays those values. Keep all model credentials, including Anthropic API keys, on the server. An empty case or findings response remains empty in the UI—no demo analysis is substituted.
+The analysis service is the source of confidence scores and explanations; the browser only displays those values. Keep all model credentials, including Google Gemini API keys, on the server. An empty case or findings response remains empty in the UI—no demo analysis is substituted.

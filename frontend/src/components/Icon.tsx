@@ -21,6 +21,13 @@ import {
   Upload,
   Users,
   X,
+  Sun,
+  Moon,
+  FileUp,
+  Scale,
+  TriangleAlert,
+  Loader2,
+  Keyboard,
   type LucideIcon,
 } from 'lucide-react'
 import type { ComponentProps } from 'react'
@@ -48,6 +55,13 @@ export type IconName =
   | 'spark'
   | 'upload'
   | 'users'
+  | 'sun'
+  | 'moon'
+  | 'file-up'
+  | 'scale'
+  | 'warning'
+  | 'loader'
+  | 'keyboard'
 
 const icons: Record<IconName, LucideIcon> = {
   activity: Activity,
@@ -72,6 +86,13 @@ const icons: Record<IconName, LucideIcon> = {
   spark: Sparkles,
   upload: Upload,
   users: Users,
+  sun: Sun,
+  moon: Moon,
+  'file-up': FileUp,
+  scale: Scale,
+  warning: TriangleAlert,
+  loader: Loader2,
+  keyboard: Keyboard,
 }
 
 interface IconProps extends Omit<ComponentProps<LucideIcon>, 'ref'> {

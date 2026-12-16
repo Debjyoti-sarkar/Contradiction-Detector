@@ -8,7 +8,7 @@ Run backend tests from the backend directory:
 
 The parameterized acceptance matrix covers TC-001 through TC-038, including location/presence, negation, identity and event alignment, temporal overlap, qualified statements, hypotheticals, non-witness questions, approximate intervals, and routine-versus-specific testimony. Additional engine tests cover exact quote verification and ambiguity, unverified/fabricated claims, deduplication, confidence reproducibility, and a multi-issue Marcus Webb regression.
 
-API tests exercise health/configuration, validation, request-size and privacy behavior, mocked analysis, review changes, JSON/CSV/PDF exports, missing credentials, malformed extraction, and fabricated quotations. They use a test-only extractor fixture; they do not call Anthropic or represent fixture findings as production analysis.
+API tests exercise health/configuration, validation, request-size and privacy behavior, mocked analysis, review changes, JSON/CSV/PDF exports, missing credentials, malformed extraction, and fabricated quotations. They use a test-only extractor fixture; they do not call Gemini or represent fixture findings as production analysis.
 
 Run frontend checks from `frontend/`:
 

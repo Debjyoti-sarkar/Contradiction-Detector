@@ -611,6 +611,61 @@ def test_acceptance_cases_001_to_038(
         assert findings == []
 
 
+def test_different_event_labels_can_match_with_shared_date_and_period() -> None:
+    findings, actual, _ = _case(
+        '"I was at home all evening."',
+        "continuous_presence",
+        "home",
+        '"I left home briefly to buy groceries."',
+        "departure_from",
+        "home",
+        "direct",
+        event_a="home evening",
+        event_b="grocery outing",
+    )
+
+    assert actual == "direct"
+    assert any("event labels differ" in item for item in findings[0].limitations)
+
+
+def test_different_events_do_not_pair_compatible_purchases() -> None:
+    findings, actual, _ = _case(
+        '"I ordered pizza around 7 PM."',
+        "purchase",
+        "pizza",
+        '"I may have bought groceries around 7:30 PM."',
+        "purchase",
+        "groceries",
+        None,
+        event_a="dinner",
+        event_b="grocery shopping",
+    )
+
+    assert actual is None
+    assert findings == []
+
+
+def test_different_event_labels_can_align_sleep_times_for_same_date() -> None:
+    findings, actual, _ = _case(
+        '"I went to sleep around 10 PM."',
+        "bedtime",
+        "10 PM",
+        '"I went to sleep around midnight."',
+        "bedtime",
+        "midnight",
+        "inferential",
+        event_a="usual sleep schedule",
+        event_b="incident sleep",
+        scope_a="general habit",
+        scope_b="specific date",
+        precision_a=TemporalPrecision.BROAD,
+        precision_b=TemporalPrecision.APPROXIMATE,
+    )
+
+    assert actual == "inferential"
+    assert any("event labels differ" in item for item in findings[0].limitations)
+
+
 def test_fabricated_quote_is_excluded_from_evidence() -> None:
     fake = make_claim(
         '"I secretly left the building at midnight."',

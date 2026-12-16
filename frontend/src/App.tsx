@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnalysisSkeleton } from './components/AnalysisSkeleton'
+import { FindingTypeBadge, PriorityBadge, ReviewStatusBadge } from './components/Badges'
 import { FindingDetail } from './components/FindingDetail'
-import { Icon } from './components/Icon'
+import { Icon, type IconName } from './components/Icon'
 import { SamplePresets, type SamplePreset } from './components/SamplePresets'
-import { ApiError, api, downloadExport } from './services/api'
+import { SourceTranscript } from './components/SourceTranscript'
+import { ToastViewport, type Toast, type ToastTone } from './components/Toasts'
+import { TranscriptEditor } from './components/TranscriptEditor'
+import { REVIEW_STATUS_LABELS, formatDate, getErrorMessage, shortId } from './lib/format'
+import { api, downloadExport } from './services/api'
 import type {
   AnalysisRequest,
   AnalysisResult,
@@ -18,186 +23,43 @@ import type {
 import './App.css'
 
 type ServiceState = 'connecting' | 'ready' | 'unavailable'
-type FindingFilter =
-  | 'all'
-  | FindingCategory
-  | ReviewPriority
-  | ReviewStatus
+type Theme = 'dark' | 'light'
+type Side = 'a' | 'b'
+type FindingFilter = 'all' | FindingCategory | ReviewPriority | ReviewStatus
 
 const DEFAULT_MAX_CHARS = 100_000
 const EMPTY_FINDINGS: Finding[] = []
-const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
-  pending: 'Pending review',
-  confirmed: 'Confirmed',
-  rejected: 'Rejected',
-  flagged: 'Flagged for investigation',
-}
-function getErrorMessage(error: unknown): string {
-  return error instanceof ApiError
-    ? error.message
-    : 'Something went wrong. Please try again.'
-}
+const THEME_KEY = 'verity-theme'
+const FILTER_VALUES: readonly FindingFilter[] = [
+  'all', 'direct', 'inferential', 'high', 'medium', 'low', 'pending', 'confirmed', 'rejected', 'flagged',
+]
+const EMPTY_TRANSCRIPT_A: TranscriptInput = { label: 'Transcript A', content: '' }
+const EMPTY_TRANSCRIPT_B: TranscriptInput = { label: 'Transcript B', content: '' }
 
 function isFindingFilter(value: string): value is FindingFilter {
+  return (FILTER_VALUES as readonly string[]).includes(value)
+}
+
+function readTheme(): Theme {
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+}
+
+function MetricCard({ icon, label, value, tone }: { icon: IconName; label: string; value: number; tone: string }) {
   return (
-    value === 'all' ||
-    value === 'direct' ||
-    value === 'inferential' ||
-    value === 'high' ||
-    value === 'medium' ||
-    value === 'low' ||
-    value === 'pending' ||
-    value === 'confirmed' ||
-    value === 'rejected' ||
-    value === 'flagged'
-  )
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? value
-    : new Intl.DateTimeFormat('en', {
-        month: 'long',
-        day: 'numeric',
-        year: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      }).format(date)
-}
-
-function FindingTypeBadge({ category }: { category: FindingCategory }) {
-  return (
-    <span className={`finding-type finding-type--${category}`}>
-      {category === 'direct' ? 'Direct contradiction' : 'Inferential contradiction'}
-    </span>
-  )
-}
-
-function PriorityBadge({ priority }: { priority: ReviewPriority }) {
-  return <span className={`priority priority--${priority}`}>{priority} priority</span>
-}
-
-function ReviewStatusBadge({ status }: { status: ReviewStatus }) {
-  return <span className={`review-status review-status--${status}`}>{REVIEW_STATUS_LABELS[status]}</span>
-}
-
-function TranscriptEditor({
-  side,
-  transcript,
-  maxChars,
-  error,
-  fileName,
-  onChange,
-  onUpload,
-}: {
-  side: 'a' | 'b'
-  transcript: TranscriptInput
-  maxChars: number
-  error: string
-  fileName: string
-  onChange: (value: TranscriptInput) => void
-  onUpload: (file: File) => void
-}) {
-  const title = side === 'a' ? 'Transcript A' : 'Transcript B'
-  const inputId = `transcript-${side}-content`
-  return (
-    <article className="transcript-input-card">
-      <header className="transcript-input-header">
-        <span className={`transcript-side transcript-side--${side}`}>{side.toUpperCase()}</span>
-        <div>
-          <strong>{title}</strong>
-          <span>Original source text</span>
-        </div>
-        <label className="upload-button" htmlFor={`transcript-${side}-file`}>
-          <Icon name="upload" />
-          <span>Upload TXT</span>
-        </label>
-        <input
-          id={`transcript-${side}-file`}
-          className="file-input"
-          type="file"
-          accept=".txt,text/plain"
-          aria-label={`Upload ${title} as a plain text file`}
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0]
-            if (file) onUpload(file)
-            event.currentTarget.value = ''
-          }}
-        />
-      </header>
-      <label className="field-label" htmlFor={`transcript-${side}-label`}>Transcript label</label>
-      <input
-        id={`transcript-${side}-label`}
-        className="text-input transcript-label-input"
-        value={transcript.label}
-        maxLength={100}
-        onChange={(event) => onChange({ ...transcript, label: event.target.value })}
-      />
-      <label className="field-label" htmlFor={inputId}>Transcript text</label>
-      <textarea
-        id={inputId}
-        className={`transcript-textarea ${error ? 'transcript-textarea--error' : ''}`}
-        value={transcript.content}
-        maxLength={maxChars}
-        onChange={(event) => onChange({ ...transcript, content: event.target.value })}
-        placeholder="Paste transcript text here, or upload a .txt file."
-        aria-describedby={`${inputId}-counter ${error ? `${inputId}-error` : ''}`}
-        spellCheck={false}
-      />
-      <div className="transcript-input-footer">
-        <span className={error ? 'field-error' : 'field-hint'} id={error ? `${inputId}-error` : undefined}>
-          {error || fileName || 'Plain text only. Source text is not stored after analysis.'}
-        </span>
-        <span id={`${inputId}-counter`} className="character-count">
-          {transcript.content.length.toLocaleString()} / {maxChars.toLocaleString()}
-        </span>
+    <article className={`metric metric--${tone}`}>
+      <span className="metric-icon"><Icon name={icon} /></span>
+      <div>
+        <span className="metric-label">{label}</span>
+        <strong className="metric-value mono" data-testid={`metric-${tone}`}>{value}</strong>
       </div>
-    </article>
-  )
-}
-
-function HighlightedTranscript({
-  title,
-  label,
-  content,
-  startOffset,
-  endOffset,
-  startLine,
-  endLine,
-  side,
-}: {
-  title: string
-  label: string
-  content: string
-  startOffset: number
-  endOffset: number
-  startLine: number
-  endLine: number
-  side: 'a' | 'b'
-}) {
-  const start = Math.max(0, Math.min(startOffset, content.length))
-  const end = Math.max(start, Math.min(endOffset, content.length))
-  return (
-    <article className="source-transcript-card">
-      <header>
-        <span className={`transcript-side transcript-side--${side}`}>{side.toUpperCase()}</span>
-        <div><strong>{label}</strong><span>{title}</span></div>
-        <span className="source-location">Lines {startLine}–{endLine} · generated</span>
-      </header>
-      <pre className="source-transcript-text">
-        {content.slice(0, start)}
-        <mark>{content.slice(start, end)}</mark>
-        {content.slice(end)}
-      </pre>
     </article>
   )
 }
 
 function App() {
   const [witnessName, setWitnessName] = useState('')
-  const [transcriptA, setTranscriptA] = useState<TranscriptInput>({ label: 'Transcript A', content: '' })
-  const [transcriptB, setTranscriptB] = useState<TranscriptInput>({ label: 'Transcript B', content: '' })
+  const [transcriptA, setTranscriptA] = useState<TranscriptInput>(EMPTY_TRANSCRIPT_A)
+  const [transcriptB, setTranscriptB] = useState<TranscriptInput>(EMPTY_TRANSCRIPT_B)
   const [fileNames, setFileNames] = useState({ a: '', b: '' })
   const [inputErrors, setInputErrors] = useState({ witness: '', a: '', b: '' })
   const [config, setConfig] = useState<ClientConfig | null>(null)
@@ -210,9 +72,37 @@ function App() {
   const [sortDescending, setSortDescending] = useState(true)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analysisError, setAnalysisError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [exportError, setExportError] = useState('')
+  const [exporting, setExporting] = useState<ExportFormat | null>(null)
+  const [theme, setTheme] = useState<Theme>(readTheme)
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const toastId = useRef(0)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const pendingScroll = useRef(false)
   const maxChars = config?.max_transcript_chars ?? DEFAULT_MAX_CHARS
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((current) => current.filter((toast) => toast.id !== id))
+  }, [])
+
+  const notify = useCallback((tone: ToastTone, title: string, message?: string) => {
+    const id = ++toastId.current
+    setToasts((current) => [...current.slice(-3), { id, tone, title, message }])
+    window.setTimeout(() => dismissToast(id), tone === 'error' ? 7000 : 4000)
+  }, [dismissToast])
+
+  // --- service health ---------------------------------------------------
+  const connect = useCallback(async () => {
+    setServiceState('connecting')
+    try {
+      const [, clientConfig] = await Promise.all([api.getHealth(), api.getConfig()])
+      setConfig(clientConfig)
+      setServiceState('ready')
+      setServiceError('')
+    } catch (error) {
+      setServiceState('unavailable')
+      setServiceError(getErrorMessage(error))
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -221,7 +111,6 @@ function App() {
         if (!active) return
         setConfig(clientConfig)
         setServiceState('ready')
-        setServiceError('')
       })
       .catch((error: unknown) => {
         if (!active) return
@@ -233,51 +122,92 @@ function App() {
     }
   }, [])
 
+  // --- theme ------------------------------------------------------------
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0b0e17' : '#f5f7fb')
+    try {
+      localStorage.setItem(THEME_KEY, theme)
+    } catch {
+      // Storage may be unavailable (private mode); theme still applies.
+    }
+  }, [theme])
+
+  // --- derived findings -------------------------------------------------
   const allFindings = analysis?.findings ?? EMPTY_FINDINGS
   const visibleFindings = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
-    const filtered = allFindings.filter((finding) => {
-      const matchesSearch =
-        !query ||
-        [
-          finding.summary,
-          finding.explanation,
-          finding.classification_rationale,
-          finding.quote_a.exact_quote,
-          finding.quote_b.exact_quote,
-          finding.finding_id,
-        ]
-          .join(' ')
-          .toLocaleLowerCase()
-          .includes(query)
-      const matchesFilter =
-        filter === 'all' ||
-        finding.category === filter ||
-        finding.priority === filter ||
-        finding.review_status === filter
-      return matchesSearch && matchesFilter
-    })
-    return filtered.sort((left, right) =>
-      sortDescending
-        ? right.confidence.score - left.confidence.score
-        : left.confidence.score - right.confidence.score,
-    )
+    return allFindings
+      .filter((finding) => {
+        const matchesSearch =
+          !query ||
+          [
+            finding.summary,
+            finding.explanation,
+            finding.classification_rationale,
+            finding.quote_a.exact_quote,
+            finding.quote_b.exact_quote,
+            finding.finding_id,
+          ]
+            .join(' ')
+            .toLocaleLowerCase()
+            .includes(query)
+        const matchesFilter =
+          filter === 'all' ||
+          finding.category === filter ||
+          finding.priority === filter ||
+          finding.review_status === filter
+        return matchesSearch && matchesFilter
+      })
+      .sort((left, right) =>
+        sortDescending
+          ? right.confidence.score - left.confidence.score
+          : left.confidence.score - right.confidence.score,
+      )
   }, [allFindings, filter, search, sortDescending])
 
   const activeFinding =
-    visibleFindings.find((finding) => finding.finding_id === activeFindingId) ??
-    visibleFindings[0]
+    visibleFindings.find((finding) => finding.finding_id === activeFindingId) ?? visibleFindings[0]
+  const reviewedCount = allFindings.filter((finding) => finding.review_status !== 'pending').length
+  const reviewProgress = allFindings.length ? Math.round((reviewedCount / allFindings.length) * 100) : 0
+
+  // Scroll to results only after React has rendered them.
+  useEffect(() => {
+    if (analysis && pendingScroll.current) {
+      pendingScroll.current = false
+      document.getElementById('findings')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [analysis])
+
+  // --- keyboard shortcuts ----------------------------------------------
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null
+      const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      if (typing || event.metaKey || event.ctrlKey || event.altKey || !analysis) return
+      if (event.key === '/') {
+        event.preventDefault()
+        searchRef.current?.focus()
+      } else if ((event.key === 'j' || event.key === 'k') && visibleFindings.length) {
+        event.preventDefault()
+        const index = visibleFindings.findIndex((finding) => finding.finding_id === activeFinding?.finding_id)
+        const next = event.key === 'j' ? Math.min(index + 1, visibleFindings.length - 1) : Math.max(index - 1, 0)
+        setActiveFindingId(visibleFindings[next].finding_id)
+        document.getElementById(`finding-row-${visibleFindings[next].finding_id}`)?.scrollIntoView({ block: 'nearest' })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [analysis, visibleFindings, activeFinding])
+
+  // --- input handling ---------------------------------------------------
   function invalidateAnalysis() {
     setAnalysis(null)
     setActiveFindingId('')
-    setNotice('')
-    setExportError('')
+    setAnalysisError('')
   }
 
-  function updateTranscript(
-    side: 'a' | 'b',
-    value: TranscriptInput,
-  ) {
+  function updateTranscript(side: Side, value: TranscriptInput) {
     if (side === 'a') setTranscriptA(value)
     else setTranscriptB(value)
     setFileNames((previous) => ({ ...previous, [side]: '' }))
@@ -285,67 +215,57 @@ function App() {
     invalidateAnalysis()
   }
 
-  async function uploadTranscript(side: 'a' | 'b', file: File) {
+  async function uploadTranscript(side: Side, file: File) {
+    const setError = (message: string) => setInputErrors((current) => ({ ...current, [side]: message }))
     if (!file.name.toLocaleLowerCase().endsWith('.txt')) {
-      setInputErrors((current) => ({
-        ...current,
-        [side]: 'Only plain text (.txt) files are supported.',
-      }))
+      setError('Only plain text (.txt) files are supported.')
       return
     }
     if (file.size > maxChars * 4) {
-      setInputErrors((current) => ({
-        ...current,
-        [side]: `This file is larger than the ${maxChars.toLocaleString()} character limit.`,
-      }))
+      setError(`This file is larger than the ${maxChars.toLocaleString()} character limit.`)
       return
     }
     try {
-      const content = await file.text()
+      const content = (await file.text()).replace(/\r\n?/g, '\n')
       if (content.length > maxChars) {
-        setInputErrors((current) => ({
-          ...current,
-          [side]: `This file exceeds the ${maxChars.toLocaleString()} character limit.`,
-        }))
+        setError(`This file exceeds the ${maxChars.toLocaleString()} character limit.`)
         return
       }
       const current = side === 'a' ? transcriptA : transcriptB
       updateTranscript(side, { ...current, content })
       setFileNames((previous) => ({ ...previous, [side]: `Loaded ${file.name}` }))
-      setInputErrors((previous) => ({ ...previous, [side]: '' }))
     } catch {
-      setInputErrors((current) => ({
-        ...current,
-        [side]: 'This text file could not be read. Try another .txt file.',
-      }))
+      setError('This text file could not be read. Try another .txt file.')
     }
   }
 
   function validateBeforeSubmit(): AnalysisRequest | null {
+    const checkContent = (t: TranscriptInput, name: string) =>
+      !t.content.trim()
+        ? `Enter or upload ${name}.`
+        : t.content.length > maxChars
+          ? `Maximum ${maxChars.toLocaleString()} characters.`
+          : ''
     const errors = {
       witness: witnessName.trim() ? '' : 'Enter the witness name.',
-      a: transcriptA.content.trim()
-        ? transcriptA.content.length <= maxChars
-          ? ''
-          : `Maximum ${maxChars.toLocaleString()} characters.`
-        : 'Enter or upload Transcript A.',
-      b: transcriptB.content.trim()
-        ? transcriptB.content.length <= maxChars
-          ? ''
-          : `Maximum ${maxChars.toLocaleString()} characters.`
-        : 'Enter or upload Transcript B.',
+      a: checkContent(transcriptA, 'Transcript A'),
+      b: checkContent(transcriptB, 'Transcript B'),
     }
     if (!transcriptA.label.trim()) errors.a = 'Enter a label for Transcript A.'
     if (!transcriptB.label.trim()) errors.b = 'Enter a label for Transcript B.'
-    if (transcriptA.label.trim().toLocaleLowerCase() === transcriptB.label.trim().toLocaleLowerCase()) {
+    else if (transcriptA.label.trim().toLocaleLowerCase() === transcriptB.label.trim().toLocaleLowerCase()) {
       errors.b = 'Transcript labels must be distinct.'
     }
     setInputErrors(errors)
-    if (errors.witness || errors.a || errors.b) return null
+    if (errors.witness || errors.a || errors.b) {
+      const firstInvalid = errors.witness ? 'witness-name' : errors.a ? 'transcript-a-content' : 'transcript-b-content'
+      document.getElementById(firstInvalid)?.focus()
+      return null
+    }
     return {
       witness_name: witnessName.trim(),
-      transcript_a: transcriptA,
-      transcript_b: transcriptB,
+      transcript_a: { label: transcriptA.label.trim(), content: transcriptA.content },
+      transcript_b: { label: transcriptB.label.trim(), content: transcriptB.content },
     }
   }
 
@@ -354,15 +274,22 @@ function App() {
     if (!payload) return
     setIsAnalyzing(true)
     setAnalysisError('')
-    setNotice('')
     setAnalysis(null)
+    setSearch('')
+    setFilter('all')
     try {
       await api.validate(payload)
       const result = await api.analyze(payload)
+      pendingScroll.current = true
       setAnalysis(result)
       setActiveFindingId(result.findings[0]?.finding_id ?? '')
-      setNotice('Analysis complete. Findings require independent human review.')
-      document.getElementById('findings')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      notify(
+        'success',
+        'Analysis complete',
+        result.findings.length
+          ? `${result.findings.length} finding${result.findings.length === 1 ? '' : 's'} ready for human review.`
+          : 'No contradictions passed the evidence rules.',
+      )
     } catch (error) {
       setAnalysisError(getErrorMessage(error))
     } finally {
@@ -372,18 +299,14 @@ function App() {
 
   function resetComparison() {
     setWitnessName('')
-    setTranscriptA({ label: 'Transcript A', content: '' })
-    setTranscriptB({ label: 'Transcript B', content: '' })
+    setTranscriptA(EMPTY_TRANSCRIPT_A)
+    setTranscriptB(EMPTY_TRANSCRIPT_B)
     setFileNames({ a: '', b: '' })
     setInputErrors({ witness: '', a: '', b: '' })
-    setAnalysis(null)
-    setActiveFindingId('')
     setSearch('')
     setFilter('all')
     setSortDescending(true)
-    setAnalysisError('')
-    setNotice('')
-    setExportError('')
+    invalidateAnalysis()
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -396,30 +319,16 @@ function App() {
     setSearch('')
     setFilter('all')
     invalidateAnalysis()
-    document.getElementById('transcript-a-content')?.focus()
   }
 
-  async function updateReview(
-    findingId: string,
-    status: ReviewStatus,
-    reviewerNote: string,
-  ) {
+  async function updateReview(findingId: string, status: ReviewStatus, reviewerNote: string) {
     if (!analysis) return
-    const updated = await api.updateReview(
-      analysis.analysis_id,
-      findingId,
-      status,
-      reviewerNote,
-    )
+    const updated = await api.updateReview(analysis.analysis_id, findingId, status, reviewerNote)
     setAnalysis((current) => {
-      if (!current) return current
+      if (!current || current.analysis_id !== updated.analysis_id) return current
       const findings = current.findings.map((finding) =>
         finding.finding_id === findingId
-          ? {
-              ...finding,
-              review_status: updated.review_status,
-              reviewer_note: updated.reviewer_note,
-            }
+          ? { ...finding, review_status: updated.review_status, reviewer_note: updated.reviewer_note }
           : finding,
       )
       return {
@@ -427,429 +336,426 @@ function App() {
         findings,
         counts: {
           ...current.counts,
-          requiring_review: findings.filter(
-            (finding) => finding.review_status === 'pending',
-          ).length,
+          requiring_review: findings.filter((finding) => finding.review_status === 'pending').length,
         },
       }
     })
-    setNotice(`Review status saved: ${REVIEW_STATUS_LABELS[updated.review_status]}.`)
+    notify('success', `Marked as ${REVIEW_STATUS_LABELS[updated.review_status].toLowerCase()}`)
   }
 
   async function exportResult(format: ExportFormat) {
     if (!analysis) return
-    setExportError('')
+    setExporting(format)
     try {
       await downloadExport(analysis.analysis_id, format)
-      setNotice(`${format.toUpperCase()} report downloaded.`)
+      notify('success', `${format.toUpperCase()} report downloaded`)
     } catch (error) {
-      setExportError(getErrorMessage(error))
+      notify('error', 'Export failed', getErrorMessage(error))
+    } finally {
+      setExporting(null)
     }
   }
 
-  function scrollToEvidence() {
-    document.getElementById('evidence')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
+  const analysisDisabled = isAnalyzing || serviceState !== 'ready' || (config !== null && !config.analysis_available)
+  const hasInput = Boolean(transcriptA.content.trim() || transcriptB.content.trim())
 
   return (
-    <div className="verity-app">
-      <aside className="sidebar">
+    <div className="shell">
+      <aside className="sidebar" aria-label="Workspace">
         <a className="brand" href="#top" aria-label="Verity home">
-          <span className="brand-mark"><Icon name="shield" /></span>
+          <span className="brand-mark"><Icon name="scale" /></span>
           <span className="brand-copy">
-            <strong>VERITY</strong>
-            <span>DEPOSITION INTELLIGENCE</span>
+            <strong>Verity</strong>
+            <span>Deposition intelligence</span>
           </span>
         </a>
-        <div className="sidebar-product">
-          <span className="sidebar-product-kicker">LEGAL REVIEW WORKSPACE</span>
-          <span>Deposition Intelligence<br />&amp; Contradiction Review</span>
-        </div>
         <nav className="side-nav" aria-label="Workspace sections">
-          <a className="nav-link nav-link--active" href="#compare" aria-label="New comparison" aria-current="page">
+          <a className="nav-link nav-link--active" href="#compare">
             <Icon name="file" /><span>New comparison</span>
           </a>
-          <a className={`nav-link ${analysis ? '' : 'nav-link--disabled'}`} href={analysis ? '#findings' : '#compare'} aria-label="Findings" aria-disabled={!analysis}>
+          <a className={`nav-link ${analysis ? '' : 'nav-link--disabled'}`} href={analysis ? '#findings' : '#compare'} aria-disabled={!analysis}>
             <Icon name="gavel" /><span>Findings</span>
-            {analysis ? <span className="nav-count">{analysis.findings.length}</span> : null}
+            {analysis ? <span className="nav-count mono">{analysis.findings.length}</span> : null}
+          </a>
+          <a className={`nav-link ${analysis && activeFinding ? '' : 'nav-link--disabled'}`} href={analysis && activeFinding ? '#evidence' : '#compare'} aria-disabled={!(analysis && activeFinding)}>
+            <Icon name="search" /><span>Evidence</span>
           </a>
         </nav>
+        {analysis && allFindings.length ? (
+          <div className="sidebar-progress">
+            <div className="sidebar-progress-head">
+              <span>Review progress</span>
+              <strong className="mono">{reviewedCount}/{allFindings.length}</strong>
+            </div>
+            <div className="progress-bar"><span style={{ width: `${reviewProgress}%` }} /></div>
+          </div>
+        ) : null}
         <div className="sidebar-bottom">
-          <div className="privacy-note">
+          <div className="privacy-card">
             <Icon name="shield" />
             <div>
               <strong>No transcript storage</strong>
-              <span>Source text is processed for analysis and not persisted by this app.</span>
+              <span>Text is processed in memory and never written to disk, logs or browser storage.</span>
             </div>
           </div>
-          <div className="sidebar-disclaimer">
-            Investigative assistance only. Attorney review remains essential.
+          <div className="shortcut-hint">
+            <Icon name="keyboard" />
+            <span><kbd>/</kbd> search · <kbd>j</kbd>/<kbd>k</kbd> navigate</span>
           </div>
         </div>
       </aside>
 
-      <main className="main-content" id="top">
+      <main className="main" id="top">
         <header className="topbar">
-          <div className="topbar-case">
-            <div className="breadcrumb">
-              <span>Verity</span><Icon name="chevron" /><strong>Deposition review</strong>
-            </div>
-            <div className="case-context inline-flex items-center gap-2" aria-label="Active case">
-              <span className="case-context-icon"><Icon name="users" /></span>
-              <div>
-                <span>ACTIVE WITNESS</span>
-                <strong>{witnessName.trim() || 'New matter'}</strong>
-              </div>
-              {analysis ? (
-                <span className="case-comparison">
-                  {analysis.transcript_a_label} <span aria-hidden="true">↔</span> {analysis.transcript_b_label}
-                </span>
-              ) : null}
-            </div>
-          </div>
-          <div className="topbar-right">
-            <span className={`service-indicator service-indicator--${serviceState}`}>
-              <span />
-              {serviceState === 'ready' ? 'Analysis service ready' : serviceState === 'connecting' ? 'Connecting…' : 'Service unavailable'}
+          <div className="topbar-context">
+            <span className="breadcrumb">Verity <Icon name="chevron" /> <strong>Deposition review</strong></span>
+            <span className="witness-pill" aria-label="Active witness">
+              <Icon name="users" />
+              <span>{witnessName.trim() || 'New matter'}</span>
+              {analysis ? <span className="witness-pill-sub">{analysis.transcript_a_label} ↔ {analysis.transcript_b_label}</span> : null}
             </span>
-            {analysis ? (
-              <button
-                className="button button--primary topbar-export"
-                onClick={() => exportResult('pdf')}
-                type="button"
-              >
-                <Icon name="download" /> Export PDF
-              </button>
-            ) : null}
-            <a className="topbar-link" href="#privacy">Privacy &amp; use</a>
+          </div>
+          <div className="topbar-actions">
+            <span className={`service service--${serviceState}`} data-testid="service-status">
+              <span className="service-dot" aria-hidden="true" />
+              {serviceState === 'ready' ? 'Engine online' : serviceState === 'connecting' ? 'Connecting…' : 'Offline'}
+            </span>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              data-testid="theme-toggle"
+            >
+              <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+            </button>
           </div>
         </header>
 
-        <div className="page-content mx-auto w-full max-w-[1560px]">
-          <section className="page-heading" id="compare">
+        <div className="page">
+          <section className="hero" id="compare" aria-labelledby="page-title">
             <div>
-              <div className="eyebrow"><span /> DEPOSITION INTELLIGENCE</div>
-              <h1>Compare testimony</h1>
-              <p>Review two depositions from the same witness for evidence-backed factual tensions.</p>
+              <span className="eyebrow"><span className="eyebrow-dot" /> Contradiction review workspace</span>
+              <h1 id="page-title">Compare testimony. <span className="gradient-text">Surface what changed.</span></h1>
+              <p>Two depositions from the same witness, analyzed for quote-verified direct and inferential inconsistencies — prioritized for attorney review.</p>
             </div>
-            <button type="button" className="button button--secondary reset-button" onClick={resetComparison} disabled={isAnalyzing}>
-              <Icon name="rotate" /> Reset comparison
+            <button type="button" className="button button--ghost" onClick={resetComparison} disabled={isAnalyzing || (!hasInput && !witnessName && !analysis)}>
+              <Icon name="rotate" /> Reset
             </button>
           </section>
 
           {serviceState === 'unavailable' ? (
-            <div className="status-banner status-banner--error" role="alert">
+            <div className="callout callout--danger" role="alert">
               <Icon name="circle-alert" />
-              <div><strong>Unable to connect to the Verity service</strong><span>{serviceError}</span></div>
-              <button type="button" onClick={() => window.location.reload()}>Retry</button>
+              <div><strong>Unable to reach the Verity service</strong><span>{serviceError}</span></div>
+              <button type="button" className="button button--ghost button--sm" onClick={connect}>Retry</button>
             </div>
           ) : null}
 
           {config && !config.analysis_available ? (
-            <div className="status-banner status-banner--warning" role="status">
+            <div className="callout callout--warning" role="status">
               <Icon name="key-round" />
               <div>
                 <strong>Analysis requires server configuration</strong>
-                <span>Add a valid ANTHROPIC_API_KEY to <code>backend/.env</code>. The key is used only by the backend.</span>
+                <span>Add a valid <code>ANTHROPIC_API_KEY</code> to <code>backend/.env</code> and restart. The key is only used by the backend.</span>
               </div>
             </div>
           ) : null}
 
-          <section className="form-section" aria-labelledby="matter-heading">
-            <div className="section-heading">
+          <section className="panel glass" aria-labelledby="matter-heading">
+            <div className="panel-head">
+              <span className="step-num mono">01</span>
               <div>
-                <span className="section-kicker">01 · MATTER DETAILS</span>
-                <h2 id="matter-heading">Identify the witness</h2>
-                <p>Confirm both transcripts belong to this witness before analysis.</p>
+                <h2 id="matter-heading">Witness</h2>
+                <p>Confirm both transcripts belong to this witness.</p>
               </div>
             </div>
-            <div className="witness-field">
+            <div className="field witness-field">
               <label className="field-label" htmlFor="witness-name">Witness name</label>
               <input
                 id="witness-name"
-                className={`text-input ${inputErrors.witness ? 'text-input--error' : ''}`}
+                className={`text-input text-input--lg ${inputErrors.witness ? 'text-input--error' : ''}`}
                 value={witnessName}
                 maxLength={160}
+                disabled={isAnalyzing}
+                autoComplete="off"
                 onChange={(event) => {
                   setWitnessName(event.target.value)
                   setInputErrors((current) => ({ ...current, witness: '' }))
                   invalidateAnalysis()
                 }}
-                placeholder="Enter the witness’s name"
+                placeholder="e.g. Jordan Lee"
+                aria-invalid={Boolean(inputErrors.witness)}
                 aria-describedby={inputErrors.witness ? 'witness-name-error' : undefined}
               />
-              {inputErrors.witness ? <span className="field-error" id="witness-name-error">{inputErrors.witness}</span> : null}
+              {inputErrors.witness ? (
+                <span className="field-error" id="witness-name-error" role="alert"><Icon name="circle-alert" /> {inputErrors.witness}</span>
+              ) : null}
             </div>
           </section>
 
-          <section className="form-section" aria-labelledby="transcripts-heading">
-            <div className="section-heading section-heading--transcripts">
+          <section className="panel glass" aria-labelledby="transcripts-heading">
+            <div className="panel-head">
+              <span className="step-num mono">02</span>
               <div>
-                <span className="section-kicker">02 · SOURCE MATERIAL</span>
-                <h2 id="transcripts-heading">Add deposition transcripts</h2>
-                <p>Paste testimony or upload a plain-text file. Only .txt files are supported.</p>
+                <h2 id="transcripts-heading">Deposition transcripts</h2>
+                <p>Paste testimony, upload, or drag a <code>.txt</code> file onto either editor.</p>
               </div>
-              <span className="max-size-note">Up to {maxChars.toLocaleString()} characters per transcript</span>
+              <span className="mono-chip">≤ {maxChars.toLocaleString()} chars each</span>
             </div>
-            <div className="transcript-input-grid">
-              <TranscriptEditor
-                side="a"
-                transcript={transcriptA}
-                maxChars={maxChars}
-                error={inputErrors.a}
-                fileName={fileNames.a}
-                onChange={(value) => updateTranscript('a', value)}
-                onUpload={(file) => uploadTranscript('a', file)}
-              />
-              <TranscriptEditor
-                side="b"
-                transcript={transcriptB}
-                maxChars={maxChars}
-                error={inputErrors.b}
-                fileName={fileNames.b}
-                onChange={(value) => updateTranscript('b', value)}
-                onUpload={(file) => uploadTranscript('b', file)}
-              />
+            <div className="editor-grid">
+              {(['a', 'b'] as const).map((side) => (
+                <TranscriptEditor
+                  key={side}
+                  side={side}
+                  transcript={side === 'a' ? transcriptA : transcriptB}
+                  maxChars={maxChars}
+                  error={inputErrors[side]}
+                  fileName={fileNames[side]}
+                  disabled={isAnalyzing}
+                  onChange={(value) => updateTranscript(side, value)}
+                  onUpload={(file) => uploadTranscript(side, file)}
+                />
+              ))}
             </div>
-            {!analysis && !transcriptA.content.trim() && !transcriptB.content.trim() ? (
-              <SamplePresets disabled={isAnalyzing} onSelect={applyPreset} />
-            ) : null}
-            <div className="analysis-actions">
-              <div className="analysis-safety-note">
-                <Icon name="shield" />
-                <span>Transcript text is not written to disk, browser storage, or application logs.</span>
-              </div>
+            {!analysis && !hasInput ? <SamplePresets disabled={isAnalyzing} onSelect={applyPreset} /> : null}
+            <div className="analyze-bar">
+              <span className="analyze-note"><Icon name="shield" /> Transcript text is sent only to the configured extraction provider.</span>
               <button
                 type="button"
-                className="button button--primary analyze-button"
+                className="button button--primary button--lg analyze-button"
                 onClick={runAnalysis}
-                disabled={isAnalyzing || (config !== null && !config.analysis_available)}
+                disabled={analysisDisabled}
                 aria-busy={isAnalyzing}
+                data-testid="analyze-button"
               >
-                {isAnalyzing ? <Icon name="activity" className="button-activity-icon" /> : <Icon name="spark" />}
-                {isAnalyzing ? 'Analyzing testimony…' : 'Analyze transcripts'}
-                {!isAnalyzing ? <Icon name="arrow" /> : null}
+                {isAnalyzing ? <Icon name="loader" className="spin" /> : <Icon name="spark" />}
+                {isAnalyzing ? 'Analyzing…' : 'Analyze transcripts'}
               </button>
             </div>
           </section>
 
           {analysisError ? (
-            <div className="status-banner status-banner--error" role="alert">
+            <div className="callout callout--danger" role="alert" data-testid="analysis-error">
               <Icon name="circle-alert" />
               <div><strong>Analysis could not be completed</strong><span>{analysisError}</span></div>
+              <button type="button" className="button button--ghost button--sm" onClick={runAnalysis} disabled={analysisDisabled}>Try again</button>
             </div>
           ) : null}
-          {notice ? <div className="status-banner status-banner--success" role="status"><Icon name="circle-check" /><span>{notice}</span></div> : null}
 
           {isAnalyzing ? <AnalysisSkeleton /> : null}
 
           {analysis ? (
-            <section className="results-section" id="findings" aria-labelledby="results-heading">
-              <div className="results-title-row">
+            <section className="results" id="findings" aria-labelledby="results-heading">
+              <div className="results-head">
                 <div>
-                  <span className="section-kicker">03 · REVIEW RESULTS</span>
-                  <h2 id="results-heading">Analysis findings</h2>
-                  <p>{analysis.witness_name} · {analysis.transcript_a_label} compared with {analysis.transcript_b_label}</p>
-                  <span className="analysis-date">Analyzed {formatDate(analysis.created_at)} · Engine {analysis.engine_version}</span>
+                  <span className="step-num mono">03</span>
+                  <h2 id="results-heading">Findings</h2>
+                  <p>{analysis.witness_name} · {analysis.transcript_a_label} vs {analysis.transcript_b_label}</p>
+                  <span className="meta mono">{formatDate(analysis.created_at)} · engine {analysis.engine_version} · {shortId(analysis.analysis_id)}</span>
                 </div>
-                <div className="export-actions" aria-label="Export report">
-                  <button type="button" className="button button--secondary" onClick={() => exportResult('pdf')}><Icon name="download" /> PDF</button>
-                  <button type="button" className="button button--secondary" onClick={() => exportResult('csv')}><Icon name="download" /> CSV</button>
-                  <button type="button" className="button button--secondary" onClick={() => exportResult('json')}><Icon name="download" /> JSON</button>
+                <div className="export-group" role="group" aria-label="Export report">
+                  {(['pdf', 'csv', 'json'] as const).map((format) => (
+                    <button
+                      key={format}
+                      type="button"
+                      className="button button--ghost button--sm"
+                      onClick={() => exportResult(format)}
+                      disabled={exporting !== null}
+                      data-testid={`export-${format}`}
+                    >
+                      <Icon name={exporting === format ? 'loader' : 'download'} className={exporting === format ? 'spin' : undefined} />
+                      {format.toUpperCase()}
+                    </button>
+                  ))}
                 </div>
               </div>
-              {exportError ? <p className="field-error" role="alert">{exportError}</p> : null}
 
-              <div className="metrics-grid" aria-label="Analysis totals">
-                <article className="metric-card"><span className="metric-icon metric-icon--direct"><Icon name="gavel" /></span><div><span>Direct contradictions</span><strong>{analysis.counts.direct}</strong></div></article>
-                <article className="metric-card"><span className="metric-icon metric-icon--inferential"><Icon name="activity" /></span><div><span>Inferential tensions</span><strong>{analysis.counts.inferential}</strong></div></article>
-                <article className="metric-card"><span className="metric-icon metric-icon--review"><Icon name="users" /></span><div><span>Require human review</span><strong>{analysis.counts.requiring_review}</strong></div></article>
-                <article className="metric-card"><span className="metric-icon metric-icon--filtered"><Icon name="shield" /></span><div><span>Filtered pairings</span><strong>{analysis.counts.filtered_non_contradictions}</strong></div></article>
+              <div className="metrics" aria-label="Analysis totals">
+                <MetricCard icon="gavel" label="Direct contradictions" value={analysis.counts.direct} tone="direct" />
+                <MetricCard icon="activity" label="Inferential tensions" value={analysis.counts.inferential} tone="inferential" />
+                <MetricCard icon="users" label="Awaiting review" value={analysis.counts.requiring_review} tone="review" />
+                <MetricCard icon="shield" label="Filtered pairings" value={analysis.counts.filtered_non_contradictions} tone="filtered" />
               </div>
 
               {analysis.limitations.length > 0 ? (
-                <div className="limitations-banner"><Icon name="info" /><div>{analysis.limitations.map((limitation) => <p key={limitation}>{limitation}</p>)}</div></div>
+                <div className="callout callout--info">
+                  <Icon name="info" />
+                  <div>{analysis.limitations.map((limitation) => <span key={limitation}>{limitation}</span>)}</div>
+                </div>
               ) : null}
 
-              <div className="result-toolbar">
-                <label className="search-field">
+              <div className="toolbar glass">
+                <label className="search">
                   <Icon name="search" />
                   <span className="sr-only">Search findings</span>
-                  <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search quotations, findings, or explanations" />
+                  <input
+                    ref={searchRef}
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search quotes, summaries, explanations…"
+                    data-testid="findings-search"
+                  />
+                  <kbd aria-hidden="true">/</kbd>
                 </label>
-                <div className="filter-pills flex items-center gap-2" role="group" aria-label="Filter findings by classification">
-                  <button
-                    aria-pressed={filter === 'all'}
-                    className={`filter-pill ${filter === 'all' ? 'filter-pill--active' : ''}`}
-                    onClick={() => setFilter('all')}
-                    type="button"
-                  >
-                    All <span>{analysis.findings.length}</span>
-                  </button>
-                  <button
-                    aria-pressed={filter === 'direct'}
-                    className={`filter-pill ${filter === 'direct' ? 'filter-pill--active' : ''}`}
-                    onClick={() => setFilter('direct')}
-                    type="button"
-                  >
-                    Direct contradictions <span>{analysis.counts.direct}</span>
-                  </button>
-                  <button
-                    aria-pressed={filter === 'inferential'}
-                    className={`filter-pill ${filter === 'inferential' ? 'filter-pill--active' : ''}`}
-                    onClick={() => setFilter('inferential')}
-                    type="button"
-                  >
-                    Inferential tensions <span>{analysis.counts.inferential}</span>
-                  </button>
-                  <button
-                    aria-label="Timeline shifts are not classified by this API"
-                    className="filter-pill filter-pill--unavailable"
-                    disabled
-                    title="Timeline-shift classifications are not returned by the current API."
-                    type="button"
-                  >
-                    Timeline shifts <span>—</span>
-                  </button>
-                  <button
-                    aria-label="Omissions are not classified by this API"
-                    className="filter-pill filter-pill--unavailable"
-                    disabled
-                    title="Omission classifications are not returned by the current API."
-                    type="button"
-                  >
-                    Omissions <span>—</span>
-                  </button>
-                </div>
-                <div className="filter-controls">
-                  <label className="filter-field">
-                    <Icon name="filter" />
-                    <span className="sr-only">Filter by priority or review status</span>
-                    <select
-                      value={filter}
-                      onChange={(event) => setFilter(isFindingFilter(event.target.value) ? event.target.value : 'all')}
+                <div className="segmented" role="group" aria-label="Filter by classification">
+                  {([
+                    ['all', 'All', analysis.findings.length],
+                    ['direct', 'Direct', analysis.counts.direct],
+                    ['inferential', 'Inferential', analysis.counts.inferential],
+                  ] as const).map(([value, label, count]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={filter === value}
+                      className={filter === value ? 'segmented-active' : ''}
+                      onClick={() => setFilter(value)}
                     >
-                      <option value="all">All findings</option>
+                      {label} <span className="mono">{count}</span>
+                    </button>
+                  ))}
+                </div>
+                <label className="select">
+                  <Icon name="filter" />
+                  <span className="sr-only">Filter by priority or review status</span>
+                  <select
+                    value={filter}
+                    onChange={(event) => setFilter(isFindingFilter(event.target.value) ? event.target.value : 'all')}
+                    data-testid="findings-filter"
+                  >
+                    <option value="all">All findings</option>
+                    <optgroup label="Classification">
                       <option value="direct">Direct contradictions</option>
                       <option value="inferential">Inferential tensions</option>
-                      <option value="high">High review priority</option>
-                      <option value="medium">Medium review priority</option>
-                      <option value="low">Low review priority</option>
+                    </optgroup>
+                    <optgroup label="Priority">
+                      <option value="high">High priority</option>
+                      <option value="medium">Medium priority</option>
+                      <option value="low">Low priority</option>
+                    </optgroup>
+                    <optgroup label="Review status">
                       <option value="pending">Pending review</option>
                       <option value="confirmed">Confirmed</option>
                       <option value="rejected">Rejected</option>
                       <option value="flagged">Flagged</option>
-                    </select>
-                  </label>
-                  <button
-                    aria-label={`Sort by backend review-priority score, ${sortDescending ? 'highest first' : 'lowest first'}`}
-                    className="sort-toggle"
-                    onClick={() => setSortDescending((descending) => !descending)}
-                    type="button"
-                  >
-                    <Icon name="sort" />
-                    Score: {sortDescending ? 'high to low' : 'low to high'}
-                  </button>
-                </div>
+                    </optgroup>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="button button--ghost button--sm"
+                  aria-label={`Sort by review-priority score, ${sortDescending ? 'highest first' : 'lowest first'}`}
+                  onClick={() => setSortDescending((descending) => !descending)}
+                >
+                  <Icon name="sort" className={sortDescending ? undefined : 'flip'} />
+                  {sortDescending ? 'Score ↓' : 'Score ↑'}
+                </button>
               </div>
-              <p className="filter-capability-note">
-                Timeline shifts and omissions are not returned as finding types by the current analysis API.
-              </p>
 
               <div className="findings-layout">
-                <div className="finding-list" aria-label="Contradiction findings">
-                  <div className="finding-list-heading">
-                    <strong>Findings</strong><span>{visibleFindings.length} shown · {allFindings.length} total</span>
+                <div className="finding-list" aria-label="Contradiction findings" data-testid="finding-list">
+                  <div className="finding-list-head">
+                    <strong>Results</strong>
+                    <span className="mono">{visibleFindings.length} / {allFindings.length}</span>
                   </div>
-                  {visibleFindings.map((finding) => (
-                    <button
-                      type="button"
-                      key={finding.finding_id}
-                      className={`finding-row ${activeFinding?.finding_id === finding.finding_id ? 'finding-row--active' : ''}`}
-                      onClick={() => setActiveFindingId(finding.finding_id)}
-                      aria-pressed={activeFinding?.finding_id === finding.finding_id}
-                    >
-                      <span className="finding-row-heading">
-                        <span>ID {finding.finding_id.slice(0, 8).toUpperCase()}</span>
-                        <ReviewStatusBadge status={finding.review_status} />
-                      </span>
-                      <strong>{finding.summary}</strong>
-                      <span className="finding-row-badges">
-                        <FindingTypeBadge category={finding.category} />
-                        <PriorityBadge priority={finding.priority} />
-                      </span>
-                    </button>
-                  ))}
+                  {visibleFindings.map((finding) => {
+                    const active = activeFinding?.finding_id === finding.finding_id
+                    return (
+                      <button
+                        type="button"
+                        id={`finding-row-${finding.finding_id}`}
+                        key={finding.finding_id}
+                        className={`finding-row finding-row--${finding.category} ${active ? 'finding-row--active' : ''}`}
+                        onClick={() => setActiveFindingId(finding.finding_id)}
+                        aria-pressed={active}
+                      >
+                        <span className="finding-row-top">
+                          <span className="mono">{shortId(finding.finding_id)}</span>
+                          <span className="finding-score mono">{finding.confidence.score}</span>
+                        </span>
+                        <strong>{finding.summary}</strong>
+                        <span className="badge-row">
+                          <FindingTypeBadge category={finding.category} />
+                          <PriorityBadge priority={finding.priority} />
+                          <ReviewStatusBadge status={finding.review_status} />
+                        </span>
+                      </button>
+                    )
+                  })}
                   {visibleFindings.length === 0 ? (
-                    <div className="findings-empty">
-                      <Icon name={allFindings.length ? 'search' : 'shield'} />
-                      <strong>{allFindings.length ? 'No findings match these filters' : 'No contradictions identified'}</strong>
+                    <div className="empty" data-testid="findings-empty">
+                      <span className="empty-icon"><Icon name={allFindings.length ? 'search' : 'shield'} /></span>
+                      <strong>{allFindings.length ? 'No findings match' : 'No contradictions identified'}</strong>
                       <span>
                         {allFindings.length
-                          ? 'Try another search or choose a different filter.'
-                          : 'No candidate pair passed the evidence and classification rules. This does not prove that the transcripts are consistent.'}
+                          ? 'Try another search or filter.'
+                          : 'No candidate pair passed the evidence and classification rules. This does not prove the transcripts are consistent.'}
                       </span>
-                      {allFindings.length ? <button className="text-button" type="button" onClick={() => { setSearch(''); setFilter('all') }}>Clear filters</button> : null}
+                      {allFindings.length ? (
+                        <button className="link-button" type="button" onClick={() => { setSearch(''); setFilter('all') }}>Clear filters</button>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
 
-                {activeFinding && analysis ? (
+                {activeFinding ? (
                   <FindingDetail
                     key={activeFinding.finding_id}
                     finding={activeFinding}
                     onReview={(status, note) => updateReview(activeFinding.finding_id, status, note)}
-                    onShowEvidence={scrollToEvidence}
+                    onShowEvidence={() => document.getElementById('evidence')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
                   />
                 ) : (
-                  <div className="detail-empty">
-                    <Icon name="file" />
+                  <div className="detail glass empty">
+                    <span className="empty-icon"><Icon name="file" /></span>
                     <strong>Select a finding to inspect its evidence</strong>
-                    <span>Only verified transcript quotations are presented as supporting evidence.</span>
+                    <span>Only verified transcript quotations are presented as evidence.</span>
                   </div>
                 )}
               </div>
 
               {activeFinding ? (
-                <section className="source-section" id="evidence" aria-labelledby="source-heading">
-                  <div className="section-heading">
-                    <div><span className="section-kicker">04 · SOURCE CONTEXT</span><h2 id="source-heading">Evidence in context</h2><p>The highlighted text is the exact verified quote used by the finding.</p></div>
-                    <span className="source-location-note"><Icon name="info" /> Line numbers are generated from the supplied text.</span>
+                <section className="evidence" id="evidence" aria-labelledby="source-heading">
+                  <div className="panel-head">
+                    <span className="step-num mono">04</span>
+                    <div>
+                      <h2 id="source-heading">Evidence in context</h2>
+                      <p>Highlighted text is the exact verified quote. Line numbers are generated from the supplied text.</p>
+                    </div>
                   </div>
-                  <div className="source-transcript-grid">
-                    <HighlightedTranscript
-                      title="Transcript A"
-                      label={transcriptA.label}
+                  <div className="source-grid">
+                    <SourceTranscript
+                      side="a"
+                      label={analysis.transcript_a_label}
                       content={transcriptA.content}
                       startOffset={activeFinding.quote_a.start_offset}
                       endOffset={activeFinding.quote_a.end_offset}
                       startLine={activeFinding.quote_a.start_line}
                       endLine={activeFinding.quote_a.end_line}
-                      side="a"
                     />
-                    <HighlightedTranscript
-                      title="Transcript B"
-                      label={transcriptB.label}
+                    <SourceTranscript
+                      side="b"
+                      label={analysis.transcript_b_label}
                       content={transcriptB.content}
                       startOffset={activeFinding.quote_b.start_offset}
                       endOffset={activeFinding.quote_b.end_offset}
                       startLine={activeFinding.quote_b.start_line}
                       endLine={activeFinding.quote_b.end_line}
-                      side="b"
                     />
                   </div>
                 </section>
               ) : null}
-              <p className="legal-disclaimer">{analysis.legal_use_disclaimer}</p>
+              <p className="disclaimer">{analysis.legal_use_disclaimer}</p>
             </section>
           ) : null}
 
-          <footer className="page-footer" id="privacy">
-            <span><Icon name="shield" /> VERITY · Deposition Intelligence &amp; Contradiction Review</span>
+          <footer className="footer" id="privacy">
+            <span><Icon name="scale" /> Verity · Deposition Intelligence</span>
             <span>Machine-generated leads are not legal conclusions or credibility determinations.</span>
           </footer>
         </div>
       </main>
+      <ToastViewport toasts={toasts} onDismiss={dismissToast} />
     </div>
   )
 }

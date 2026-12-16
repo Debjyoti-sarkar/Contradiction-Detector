@@ -48,22 +48,23 @@ interface SamplePresetsProps {
 
 export function SamplePresets({ disabled = false, onSelect }: SamplePresetsProps) {
   return (
-    <section className="sample-presets" aria-labelledby="sample-presets-heading">
-      <div className="sample-presets-heading">
-        <span className="sample-presets-icon"><Icon name="file" /></span>
+    <section className="presets" aria-labelledby="sample-presets-heading">
+      <div className="presets-head">
+        <Icon name="spark" />
         <div>
-          <h3 id="sample-presets-heading">Start with a synthetic sample</h3>
-          <p>Examples only fill the transcript fields. They never create analysis results.</p>
+          <h3 id="sample-presets-heading">Try a synthetic sample</h3>
+          <p>Fills the fields only — results always come from the analysis engine.</p>
         </div>
       </div>
-      <div className="sample-preset-list">
+      <div className="presets-list">
         {PRESETS.map((preset) => (
           <button
-            className="sample-preset"
+            className="preset-card"
             disabled={disabled}
             key={preset.id}
             onClick={() => onSelect(preset)}
             type="button"
+            data-testid={`preset-${preset.id}`}
           >
             <span>
               <strong>{preset.title}</strong>
@@ -73,9 +74,6 @@ export function SamplePresets({ disabled = false, onSelect }: SamplePresetsProps
           </button>
         ))}
       </div>
-      <p className="sample-safety-note">
-        Synthetic text is clearly labeled. Findings still require a configured backend analysis.
-      </p>
     </section>
   )
 }

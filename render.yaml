@@ -5,7 +5,7 @@ services:
     plan: starter
     healthCheckPath: /api/health
     envVars:
-      - key: ANTHROPIC_API_KEY
+      - key: GEMINI_API_KEY
         sync: false
       - key: APP_VERSION
         value: 0.1.0

@@ -53,11 +53,12 @@ def classify_pair(left: VerifiedClaim, right: VerifiedClaim) -> Finding | None:
         return None
     if not same_subject(a, b) or not same_relevant_people(a, b):
         return None
-    if not same_event(a, b) or location_scope_conflict(a, b):
+    if location_scope_conflict(a, b):
         return None
     if a.modality.value == "HYPOTHETICAL" or b.modality.value == "HYPOTHETICAL":
         return None
 
+    event_labels_differ = not same_event(a, b)
     temporal = compare_time(a, b)
     if not temporal.compatible:
         if (
@@ -74,11 +75,17 @@ def classify_pair(left: VerifiedClaim, right: VerifiedClaim) -> Finding | None:
             )
         else:
             return None
+    if event_labels_differ and not _event_mismatch_has_support(a, b, temporal):
+        return None
     decision = _classify_propositions(a, b, temporal)
     if decision.category is None:
         return None
 
     limitations = list(decision.limitations)
+    if event_labels_differ:
+        limitations.append(
+            "The extracted event labels differ; pairing relies on shared temporal details and requires human review."
+        )
     if a.modality.value in {"POSSIBLE", "UNCERTAIN"} or b.modality.value in {
         "POSSIBLE",
         "UNCERTAIN",
@@ -113,6 +120,39 @@ def classify_pair(left: VerifiedClaim, right: VerifiedClaim) -> Finding | None:
         quote_b=_quote(right),
         confidence=confidence,
         limitations=list(dict.fromkeys(limitations)),
+    )
+
+
+def _event_mismatch_has_support(
+    left: ExtractedClaim,
+    right: ExtractedClaim,
+    temporal: TemporalAlignment,
+) -> bool:
+    if temporal.score < 0.6:
+        return False
+    if (
+        is_continuous_presence_vs_departure(left, right)
+        and same_object(left, right)
+    ):
+        return True
+    if (
+        same_predicate(left, right)
+        and same_object(left, right)
+        and left.polarity != right.polarity
+    ):
+        return True
+    if (
+        same_predicate(left, right)
+        and normalize_predicate(left.predicate)
+        in {"arrival_time", "bedtime", "sleep_time", "duration"}
+        and left.event_date is not None
+        and left.event_date == right.event_date
+    ):
+        return True
+    return (
+        is_location_predicate(left)
+        and is_location_predicate(right)
+        and temporal.precise_overlap
     )
 
 

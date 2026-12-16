@@ -10,8 +10,8 @@ from app.schemas.models import (
     AnalysisRequest,
     AnalysisResult,
 )
-from app.services.anthropic_extractor import AnthropicExtractor
 from app.services.exceptions import InvalidExtractionError
+from app.services.gemini_extractor import GeminiExtractor
 
 ENGINE_VERSION = "1.0"
 
@@ -27,7 +27,7 @@ class ClaimExtractor(Protocol):
 
 
 def analyze(request: AnalysisRequest, extractor: ClaimExtractor | None = None) -> AnalysisResult:
-    selected_extractor = extractor or AnthropicExtractor()
+    selected_extractor = extractor or GeminiExtractor()
     transcript_a_id = str(uuid4())
     transcript_b_id = str(uuid4())
     claims_a = selected_extractor.extract(

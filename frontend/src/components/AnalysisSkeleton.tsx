@@ -1,46 +1,55 @@
+import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
 
+const STEPS = [
+  { title: 'Validating input', detail: 'Checking labels, limits and encoding' },
+  { title: 'Extracting claims', detail: 'Identifying factual assertions in each transcript' },
+  { title: 'Verifying quotations', detail: 'Matching every quote to the exact source text' },
+  { title: 'Classifying & scoring', detail: 'Pairing claims and computing review priority' },
+]
+
+/** Visual progress while the backend analyses. Steps advance on a timer because
+ * the API is a single request; the final step stays active until it returns. */
 export function AnalysisSkeleton() {
+  const [step, setStep] = useState(0)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setStep((current) => Math.min(current + 1, STEPS.length - 1))
+    }, 1400)
+    return () => window.clearInterval(timer)
+  }, [])
+
   return (
-    <section className="analysis-progress" role="status" aria-live="polite">
-      <div className="analysis-progress-heading">
-        <span className="analysis-progress-mark"><Icon name="spark" /></span>
+    <section className="progress-card glass" role="status" aria-live="polite" data-testid="analysis-progress">
+      <div className="progress-head">
+        <span className="progress-orb" aria-hidden="true"><Icon name="spark" /></span>
         <div>
-          <strong>Reviewing the supplied testimony</strong>
-          <span>
-            Verifying quotations and comparing extracted claims. Scores are calculated by
-            the review engine.
-          </span>
+          <strong>Analyzing testimony</strong>
+          <span>{STEPS[step].title}…</span>
         </div>
       </div>
-      <div className="analysis-skeleton-grid" aria-hidden="true">
-        <div className="analysis-skeleton-list">
-          <div className="skeleton-line skeleton-line--short" />
-          <div className="skeleton-finding">
-            <div className="skeleton-line skeleton-line--medium" />
-            <div className="skeleton-line" />
-            <div className="skeleton-line skeleton-line--short" />
-          </div>
-          <div className="skeleton-finding">
-            <div className="skeleton-line skeleton-line--medium" />
-            <div className="skeleton-line" />
-            <div className="skeleton-line skeleton-line--short" />
-          </div>
-        </div>
-        <div className="skeleton-detail">
-          <div className="skeleton-line skeleton-line--short" />
-          <div className="skeleton-line skeleton-line--title" />
-          <div className="skeleton-quote-grid">
-            <div className="skeleton-quote" />
-            <div className="skeleton-quote" />
-          </div>
-          <div className="skeleton-line skeleton-line--medium" />
-          <div className="skeleton-line" />
-        </div>
+      <ol className="progress-steps">
+        {STEPS.map((item, index) => {
+          const state = index < step ? 'done' : index === step ? 'active' : 'todo'
+          return (
+            <li key={item.title} className={`progress-step progress-step--${state}`}>
+              <span className="progress-step-mark" aria-hidden="true">
+                {state === 'done' ? <Icon name="check" /> : state === 'active' ? <Icon name="loader" className="spin" /> : index + 1}
+              </span>
+              <div>
+                <strong>{item.title}</strong>
+                <span>{item.detail}</span>
+              </div>
+            </li>
+          )
+        })}
+      </ol>
+      <div className="progress-skeleton" aria-hidden="true">
+        <div className="shimmer shimmer--row" />
+        <div className="shimmer shimmer--row" />
+        <div className="shimmer shimmer--block" />
       </div>
-      <span className="sr-only">
-        Analysis is in progress. This may take a short time.
-      </span>
     </section>
   )
 }

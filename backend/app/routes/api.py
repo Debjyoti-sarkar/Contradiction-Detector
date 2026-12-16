@@ -41,7 +41,7 @@ def client_config() -> ClientConfig:
     return ClientConfig(
         version=settings.version,
         max_transcript_chars=settings.max_transcript_chars,
-        analysis_available=bool(settings.anthropic_api_key),
+        analysis_available=bool(settings.gemini_api_key),
     )
 
 

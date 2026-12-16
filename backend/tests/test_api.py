@@ -5,12 +5,13 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from google.genai import errors
 from fastapi.testclient import TestClient
 
-from app.config import settings
+from app.config import get_settings, settings
 from app.main import app
 from app.schemas.models import Modality, Polarity
-from app.services.anthropic_extractor import AnthropicExtractor
+from app.services.gemini_extractor import GeminiExtractor
 from app.services.review_store import ReviewStore
 from conftest import make_claim
 
@@ -47,11 +48,9 @@ class FixtureExtractor:
         ]
 
 
-class BrokenMessages:
-    def create(self, **kwargs):
-        return SimpleNamespace(
-            content=[SimpleNamespace(type="text", text='{"claims": [')]
-        )
+class BrokenModels:
+    def generate_content(self, **kwargs):
+        return SimpleNamespace(text='{"claims": [')
 
 
 def _payload(text_a: str = TEXT_A, text_b: str = TEXT_B) -> dict:
@@ -74,8 +73,24 @@ def test_health_config_and_version_are_safe(client: TestClient) -> None:
     assert client.get("/api/health").json()["status"] == "ok"
     config = client.get("/api/config").json()
     assert config["supported_file_types"] == [".txt"]
-    assert "ANTHROPIC_API_KEY" not in json.dumps(config)
+    assert "GEMINI_API_KEY" not in json.dumps(config)
+    assert "GOOGLE_API_KEY" not in json.dumps(config)
     assert client.get("/api/version").json()["version"] == settings.version
+
+
+def test_api_responses_include_security_and_cache_headers(client: TestClient) -> None:
+    response = client.get("/api/health")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_google_api_key_environment_variable_configures_gemini(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-google-key")
+    assert get_settings().gemini_api_key == "test-google-key"
 
 
 def test_validation_accepts_two_distinct_plain_text_transcripts(client: TestClient) -> None:
@@ -180,24 +195,89 @@ def test_expired_analysis_cannot_be_exported(client: TestClient) -> None:
     ).status_code == 404
 
 
-def test_missing_anthropic_key_returns_clear_service_error(client: TestClient) -> None:
-    app.state.extractor = AnthropicExtractor(
-        config=replace(settings, anthropic_api_key=None)
+def test_missing_gemini_key_returns_clear_service_error(client: TestClient) -> None:
+    app.state.extractor = GeminiExtractor(
+        config=replace(settings, gemini_api_key=None)
     )
     response = client.post("/api/analyze", json=_payload())
     assert response.status_code == 503
-    assert "backend/.env" in response.json()["detail"]
+    assert "GEMINI_API_KEY" in response.json()["detail"]
     assert "mock" not in response.text.lower()
 
 
 def test_malformed_model_json_returns_gateway_error(client: TestClient) -> None:
-    app.state.extractor = AnthropicExtractor(
-        config=replace(settings, anthropic_api_key="test-key"),
-        client=SimpleNamespace(messages=BrokenMessages()),
+    app.state.extractor = GeminiExtractor(
+        config=replace(settings, gemini_api_key="test-key"),
+        client=SimpleNamespace(models=BrokenModels()),
     )
     response = client.post("/api/analyze", json=_payload())
     assert response.status_code == 502
     assert "invalid extraction response" in response.json()["detail"]
+
+
+def test_unavailable_gemini_model_returns_actionable_error(client: TestClient) -> None:
+    class UnavailableModels:
+        def generate_content(self, **kwargs):
+            raise errors.APIError(
+                404,
+                {"error": {"code": 404, "message": "model not found"}},
+            )
+
+    app.state.extractor = GeminiExtractor(
+        config=replace(settings, gemini_api_key="test-key"),
+        client=SimpleNamespace(models=UnavailableModels()),
+    )
+    response = client.post("/api/analyze", json=_payload())
+
+    assert response.status_code == 503
+    assert "GEMINI_MODEL" in response.json()["detail"]
+    assert "gemini-3.5-flash-lite" in response.json()["detail"]
+
+
+def test_transient_gemini_error_is_retried_once() -> None:
+    class FlakyModels:
+        def __init__(self):
+            self.calls = 0
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise errors.APIError(
+                    503,
+                    {"error": {"code": 503, "message": "temporarily unavailable"}},
+                )
+            return SimpleNamespace(text='{"claims":[]}')
+
+    models = FlakyModels()
+    extractor = GeminiExtractor(
+        config=replace(settings, gemini_api_key="test-key"),
+        client=SimpleNamespace(models=models),
+    )
+
+    assert extractor.extract("id", "label", TEXT_A, "Jordan Lee") == []
+    assert models.calls == 2
+
+
+def test_gemini_extractor_requests_json_and_preserves_claims() -> None:
+    class FixtureModels:
+        def __init__(self):
+            self.request = None
+
+        def generate_content(self, **kwargs):
+            self.request = kwargs
+            return SimpleNamespace(text='{"claims":[]}')
+
+    models = FixtureModels()
+    extractor = GeminiExtractor(
+        config=replace(settings, gemini_api_key="test-key"),
+        client=SimpleNamespace(models=models),
+    )
+
+    claims = extractor.extract("transcript-id", "Deposition A", TEXT_A, "Jordan Lee")
+
+    assert claims == []
+    assert models.request["model"] == settings.gemini_model
+    assert models.request["config"].response_mime_type == "application/json"
 
 
 def test_unverified_extraction_claim_is_omitted_from_analysis(client: TestClient) -> None:
